@@ -63,6 +63,7 @@ pip install -e ".[dev]"
 regrag ingest                      # index data/sample_corpus (offline embeddings)
 regrag ask "How many days do we have to submit a serious ICSR?"
 regrag eval --gate                 # run the gold set; fails if quality regresses
+regrag eval-retrieval              # ablation: BM25 vs dense vs hybrid, no LLM needed
 regrag serve                       # http://127.0.0.1:8000/docs
 streamlit run streamlit_app.py     # the demo UI (pip install streamlit)
 ```
@@ -290,6 +291,31 @@ matched. Files are now read as UTF-8 and facts are matched after Unicode normali
 
 On an 8-document corpus retrieval is near-trivial, so treat these as regression baselines, not a benchmark.
 
+### Retrieval ablation
+
+Is hybrid retrieval worth it? `regrag eval-retrieval` runs both question sets through BM25 alone,
+dense alone and the RRF-fused hybrid, with no LLM in the loop, and writes
+`reports/retrieval_ablation.md`. "Passage" metrics ask whether the exact chunk containing every key
+fact is ranked first, which is stricter than finding the right document.
+
+Offline run (`hashing-2048` embeddings, 51 chunks, top 10 per query, under 1 s):
+
+| Retriever | Gold doc hit@1 | Gold passage hit@1 / MRR | Paraphrase passage hit@1 / MRR |
+| --- | --- | --- | --- |
+| BM25 only | 1.00 | 0.96 / 0.98 | 0.59 / **0.71** |
+| Dense only | 0.96 | 0.96 / 0.98 | 0.55 / 0.62 |
+| **Hybrid RRF (k=60, default)** | **1.00** | **1.00 / 1.00** | 0.59 / 0.69 |
+| Hybrid RRF (k=1) | 1.00 | 1.00 / 1.00 | 0.59 / 0.67 |
+| Hybrid RRF (k=120) | 1.00 | 1.00 / 1.00 | 0.59 / 0.69 |
+
+**What it shows.** On questions in SOP vocabulary each retriever misses one passage the other finds,
+and fusion gets all 25. On everyday paraphrases, though, BM25 alone ranks slightly better than the
+hybrid (MRR 0.71 vs 0.69): the offline "dense" retriever is a feature-hashing embedder, so it has no
+real notion of meaning and mostly adds noise there. Paraphrase is exactly the gap a semantic
+embedder (Titan, `text-embedding-3`, Gemini) or the cross-encoder reranker above is meant to close;
+re-run the command after `REGRAG_EMBEDDINGS=bedrock regrag ingest` to measure that. The RRF constant
+barely matters at this corpus size; small k over-trusts whichever list ranks a passage first.
+
 ### Agent evaluation
 
 The tool-calling agent has its own gold set (`data/eval/agent_gold.jsonl`): 20 questions that need the
@@ -328,7 +354,8 @@ abstention accuracy = 1.0.
   an unsupported claim. In a GxP setting a refusal is a safe failure; a fabricated deadline is not.
 - **Hybrid retrieval.** Regulatory text is full of exact identifiers (EudraVigilance, Type II, GAMP
   Category 5) that dense embeddings blur; BM25 catches them, dense retrieval catches paraphrase. RRF
-  needs no score calibration between the two.
+  needs no score calibration between the two. The
+  [retrieval ablation](#retrieval-ablation) measures the trade-off instead of assuming it.
 - **Strategy interface for reasoning.** The agent graph doesn't know whether a step is answered by
   Claude on Bedrock or by a deterministic heuristic. That keeps CI free, fast and reproducible, and
   makes model swaps a configuration change.

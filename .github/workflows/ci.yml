@@ -25,6 +25,8 @@ jobs:
           regrag eval --gate
       - name: Agent evaluation gate (offline planner)
         run: regrag eval-agent --gate
+      - name: Retrieval ablation (BM25 vs dense vs hybrid)
+        run: regrag eval-retrieval
       - uses: actions/upload-artifact@v4
         if: always()
         with:
