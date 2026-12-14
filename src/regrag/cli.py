@@ -1,4 +1,4 @@
-"""Command line: regrag ingest | ask | agent | eval | eval-agent | serve."""
+"""Command line: regrag ingest | ask | agent | eval | eval-agent | eval-retrieval | serve."""
 
 from __future__ import annotations
 
@@ -48,6 +48,13 @@ def _main(argv: list[str] | None = None) -> int:
     pv.add_argument("--out", default="reports")
     pv.add_argument("--as-of", default=None, help="date the agent treats as today (default: gold-set date)")
     pv.add_argument("--gate", action="store_true", help="exit 1 if metrics fall below thresholds")
+
+    pr = sub.add_parser(
+        "eval-retrieval", help="ablation: BM25 only vs dense only vs hybrid RRF (no LLM needed)"
+    )
+    pr.add_argument("--gold", default="data/eval/gold.jsonl")
+    pr.add_argument("--hard", default="data/eval/retrieval_hard.jsonl")
+    pr.add_argument("--out", default="reports")
 
     ps = sub.add_parser("serve", help="run the API")
     ps.add_argument("--host", default="127.0.0.1")
@@ -126,6 +133,19 @@ def _main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "eval-agent":
         return _eval_agent(args, s)
+
+    if args.cmd == "eval-retrieval":
+        from regrag.embeddings import get_embedder
+        from regrag.eval.ablation import run_ablation, to_markdown, write_ablation_report
+        from regrag.eval.run import load_gold
+        from regrag.index import HybridIndex
+
+        index = HybridIndex.load(s.index_dir, get_embedder(s))
+        rows = run_ablation(index, load_gold(args.gold), load_gold(args.hard))
+        path = write_ablation_report(rows, args.out, index.embedder.name)
+        print(to_markdown(rows, index.embedder.name))
+        print(f"Report: {path}")
+        return 0
 
     if args.cmd == "serve":
         import uvicorn

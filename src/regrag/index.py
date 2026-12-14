@@ -14,6 +14,8 @@ from regrag.embeddings import Embedder
 from regrag.ingest import Chunk
 from regrag.text import content_tokens
 
+SEARCH_MODES = ("hybrid", "bm25", "dense")
+
 
 class BM25:
     def __init__(self, docs: list[list[str]], k1: float = 1.5, b: float = 0.75):
@@ -57,11 +59,20 @@ class HybridIndex:
     def build(cls, chunks: list[Chunk], embedder: Embedder) -> HybridIndex:
         return cls(chunks, embedder.embed([c.retrieval_text for c in chunks]), embedder)
 
-    def search(self, query: str, k: int = 6, pool: int = 20, rrf_k: int = 60) -> list[Hit]:
+    def search(
+        self, query: str, k: int = 6, pool: int = 20, rrf_k: int = 60, mode: str = "hybrid"
+    ) -> list[Hit]:
+        """Top-k chunks for `query`.
+
+        `mode` is "hybrid" (BM25 + dense, RRF-fused; the default), or "bm25" / "dense" to use one
+        retriever on its own. The single-retriever modes exist for the ablation in eval/ablation.py.
+        """
+        if mode not in SEARCH_MODES:
+            raise ValueError(f"unknown search mode {mode!r}; expected one of {SEARCH_MODES}")
         lex = self.bm25.scores(content_tokens(query))
         dense = self.vectors @ self.embedder.embed([query])[0]
-        lex_order = [i for i in np.argsort(-lex)[:pool] if lex[i] > 0]
-        dense_order = list(np.argsort(-dense)[:pool])
+        lex_order = [i for i in np.argsort(-lex)[:pool] if lex[i] > 0] if mode != "dense" else []
+        dense_order = list(np.argsort(-dense)[:pool]) if mode != "bm25" else []
         fused: dict[int, float] = {}
         for order in (lex_order, dense_order):
             for rank, i in enumerate(order):
